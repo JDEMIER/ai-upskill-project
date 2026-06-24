@@ -1,115 +1,56 @@
 """Fetch articles from RSS feeds."""
 
 import asyncio
+
 import feedparser
-from typing import List
-from datetime import datetime
+
 from src.models.article import Article
-from src.storage.markdown_storage import MarkdownStorage
+from src.transformers.article_transformer import ArticleTransformer
 
 
 class RSSFetcher:
-    """
-    Fetches articles from RSS feeds.
+    """Fetch raw RSS entries and delegate article transformation."""
 
-    Uses feedparser library for RSS parsing.
-    """
-
-    def __init__(self, feed_url: str):
-        """
-        Initialize RSS fetcher.
-
-        Args:
-            feed_url: URL of RSS feed
-        """
+    def __init__(
+        self,
+        feed_url: str,
+        transformer: ArticleTransformer | None = None,
+    ) -> None:
+        """Initialize the RSS feed URL and transformer dependency."""
         self.feed_url = feed_url
-        self.storage = MarkdownStorage()
+        self.transformer = transformer or ArticleTransformer()
 
-    async def fetch(self) -> List[Article]:
-        """
-        Fetch articles from RSS feed.
-
-        Returns:
-            List of Article objects
-        """
+    async def fetch(self) -> list[Article]:
+        """Fetch and transform articles from the RSS feed."""
         print(f"📰 Fetching from RSS: {self.feed_url}")
 
-        # feedparser is sync, run in executor
-        loop = asyncio.get_event_loop()
-        feed = await loop.run_in_executor(
-            None,  # Default executor
-            feedparser.parse,
-            self.feed_url,
-        )
+        # feedparser is synchronous, so it runs outside the event loop.
+        feed = await asyncio.to_thread(feedparser.parse, self.feed_url)
 
-        # Parse entries
-        articles = []
+        if getattr(feed, "bozo", False):
+            print("⚠️ RSS feed reported a parsing warning: " f"{feed.bozo_exception}")
+
+        articles: list[Article] = []
+
         for entry in feed.entries:
-            article = self._parse_entry(entry)
-            if article:
+            article = self.transformer.transform_rss_entry(entry)
+
+            if article is not None:
                 articles.append(article)
 
         print(f"✅ Fetched {len(articles)} RSS articles")
         return articles
 
-    def _parse_entry(self, entry) -> Article:
-        """Parse RSS entry to Article."""
-        try:
-            # Get title
-            title = entry.get("title", "No Title")
 
-            # Get URL
-            url = entry.get("link", "")
-            if not url:
-                return None
-
-            # Parse date
-            parsed_date = entry.get("published_parsed") or entry.get("updated_parsed")
-
-            published_at = datetime(*parsed_date[:6]) if parsed_date else datetime.now()
-
-            # Get summary
-            summary = entry.get("summary", entry.get("description", ""))
-            # Clean HTML tags (basic)
-            import re
-
-            summary = re.sub("<.*?>", "", summary)[:200]
-
-            return Article(
-                title=title,
-                url=url,
-                published_at=published_at,
-                source="rss",
-                summary=summary,
-            )
-        except (AttributeError, KeyError, TypeError, ValueError) as error:
-            print(f"⚠️  Failed to parse entry: {error}")
-            return None
-
-    async def fetch_and_save(self) -> List[Article]:
-        """Fetch and save articles."""
-        articles = await self.fetch()
-
-        if articles:
-            # Extract feed name from URL
-            feed_name = self.feed_url.split("//")[-1].split("/")[0]
-            filename = f"rss_{feed_name}_articles.md"
-            self.storage.save(articles, filename)
-
-        return articles
-
-
-# Test it
-async def test_rss():
-    """Test RSS fetcher."""
-    # HackerNews RSS feed
+async def main() -> None:
+    """Run a quick local RSS fetch demonstration."""
     fetcher = RSSFetcher("https://hnrss.org/frontpage")
-    articles = await fetcher.fetch_and_save()
+    articles = await fetcher.fetch()
 
-    print(f"\n📊 Fetched {len(articles)} articles")
+    print(f"\n📊 Fetched {len(articles)} RSS articles")
     for article in articles[:3]:
-        print(f"  - {article.title[:50]}...")
+        print(f"  - {article.title[:70]}")
 
 
 if __name__ == "__main__":
-    asyncio.run(test_rss())
+    asyncio.run(main())

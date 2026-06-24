@@ -1,84 +1,68 @@
-"""Save articles to markdown files."""
+"""Persist Article collections as Markdown documents."""
 
-from pathlib import Path
-from typing import List
 from datetime import datetime
+from pathlib import Path
+
 from src.models.article import Article
 
 
 class MarkdownStorage:
     """
-    Saves articles to markdown files.
+    Save Article collections as Markdown files.
 
-    Creates files in data/articles/ directory.
+    Single responsibility: persist already-created Article objects.
     """
 
-    def __init__(self, base_path: str = "data/articles"):
-        """
-        Initialize storage.
-
-        Args:
-            base_path: Directory to save articles
-        """
+    def __init__(self, base_path: str | Path = "data/articles") -> None:
+        """Set the directory where Markdown documents will be stored."""
         self.base_path = Path(base_path)
         self.base_path.mkdir(parents=True, exist_ok=True)
 
-    def save(self, articles: List[Article], filename: str = None) -> Path:
+    def save(
+        self,
+        articles: list[Article],
+        filename: str | None = None,
+    ) -> Path:
         """
-        Save articles to markdown file.
+        Save articles to one Markdown document.
 
         Args:
-            articles: List of articles to save
-            filename: Optional filename, auto-generated if not provided
+            articles: Already-normalized Article objects to persist.
+            filename: Optional output filename.
 
         Returns:
-            Path to saved file
+            Path of the created Markdown file.
         """
-        if filename is None:
-            # Auto-generate filename with timestamp
-            timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-            filename = f"articles_{timestamp}.md"
+        filepath = self.base_path / (filename or self._build_filename())
 
-        filepath = self.base_path / filename
-
-        # Write articles to file
-        with open(filepath, "w", encoding="utf-8") as f:
-            # Header
-            f.write("# News Articles\n\n")
-            f.write(
-                f"**Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-            )
-            f.write(f"**Total Articles:** {len(articles)}\n\n")
-            f.write("---\n\n")
-
-            # Articles
-            for article in articles:
-                f.write(article.to_markdown())
-                f.write("\n---\n\n")
+        filepath.write_text(
+            self._build_document(articles),
+            encoding="utf-8",
+        )
 
         print(f"💾 Saved {len(articles)} articles to: {filepath}")
         return filepath
 
+    @staticmethod
+    def _build_filename() -> str:
+        """Create a default timestamped Markdown filename."""
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
+        return f"articles_{timestamp}.md"
 
-# Test it
-if __name__ == "__main__":
-    from src.models.article import Article
+    @staticmethod
+    def _build_document(articles: list[Article]) -> str:
+        """Build the complete Markdown document before writing it."""
+        generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    # Create test article
-    test_article = Article(
-        title="Test Article",
-        url="https://example.com",
-        published_at=datetime.now(),
-        source="test",
-        summary="This is a test article.",
-    )
+        header = (
+            "# News Articles\n\n"
+            f"**Generated:** {generated_at}\n\n"
+            f"**Total Articles:** {len(articles)}"
+        )
 
-    # Save it
-    storage = MarkdownStorage()
-    path = storage.save([test_article], "test.md")
+        article_sections = [article.to_markdown().rstrip() for article in articles]
 
-    # Verify
-    assert path.exists()
-    print(f"✅ Saved to: {path}")
-    print("✅ File contents:")
-    print(path.read_text()[:200])
+        if not article_sections:
+            return f"{header}\n"
+
+        return f"{header}\n\n---\n\n" + "\n\n---\n\n".join(article_sections) + "\n"

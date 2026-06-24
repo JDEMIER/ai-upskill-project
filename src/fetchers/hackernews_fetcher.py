@@ -1,123 +1,92 @@
-"""Fetch top stories from HackerNews."""
+"""Fetch top stories from Hacker News."""
 
 import asyncio
-import aiohttp
-from typing import List
-from datetime import datetime
-from src.models.article import Article
 
-# Add to HackerNewsFetcher
-from src.storage.markdown_storage import MarkdownStorage
+import aiohttp
+
+from src.models.article import Article
+from src.transformers.article_transformer import ArticleTransformer
 from src.utils.rate_limiter import RateLimiter
 
 
 class HackerNewsFetcher:
-    """
-    Fetches top stories from HackerNews API.
-
-    API Docs: https://github.com/HackerNews/API
-    """
+    """Fetch raw Hacker News data and delegate article transformation."""
 
     BASE_URL = "https://hacker-news.firebaseio.com/v0"
 
-    def __init__(self):
-        self.storage = MarkdownStorage()
-        self.rate_limiter = RateLimiter(max_concurrent=10)
+    def __init__(
+        self,
+        transformer: ArticleTransformer | None = None,
+        rate_limiter: RateLimiter | None = None,
+    ) -> None:
+        """Initialize dependencies for fetching and transformation."""
+        self.transformer = transformer or ArticleTransformer()
+        self.rate_limiter = rate_limiter or RateLimiter(max_concurrent=10)
 
-    async def fetch(self, limit: int = 30) -> List[Article]:
-        """
-        Fetch top stories from HackerNews.
-
-        Args:
-            limit: Number of stories to fetch (default 30)
-
-        Returns:
-            List of Article objects
-        """
+    async def fetch(self, limit: int = 30) -> list[Article]:
+        """Fetch the top Hacker News stories."""
         print(f"📰 Fetching {limit} stories from HackerNews...")
 
-        # Step 1: Get top story IDs
-        story_ids = await self._fetch_top_story_ids()
-
-        # Step 2: Fetch first N stories concurrently
-        articles = await self._fetch_stories(story_ids[:limit])
+        async with aiohttp.ClientSession() as session:
+            story_ids = await self._fetch_top_story_ids(session)
+            articles = await self._fetch_stories(session, story_ids[:limit])
 
         print(f"✅ Fetched {len(articles)} HackerNews stories")
         return articles
 
-    async def fetch_and_save(self, limit: int = 30) -> List[Article]:
-        """Fetch articles and save to markdown."""
-        articles = await self.fetch(limit)
-
-        if articles:
-            self.storage.save(articles, "hackernews_articles.md")
-
-        return articles
-
-    async def _fetch_top_story_ids(self) -> List[int]:
-        """Fetch list of top story IDs."""
+    async def _fetch_top_story_ids(
+        self,
+        session: aiohttp.ClientSession,
+    ) -> list[int]:
+        """Fetch IDs for the current top Hacker News stories."""
         url = f"{self.BASE_URL}/topstories.json"
 
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url) as response:
-                story_ids = await response.json()
-                return story_ids
+        async with session.get(url) as response:
+            response.raise_for_status()
+            return await response.json()
 
-    async def _fetch_stories(self, story_ids: List[int]) -> List[Article]:
-        """
-        Fetch multiple stories concurrently.
+    async def _fetch_stories(
+        self,
+        session: aiohttp.ClientSession,
+        story_ids: list[int],
+    ) -> list[Article]:
+        """Fetch several stories concurrently."""
+        tasks = [self._fetch_story(session, story_id) for story_id in story_ids]
 
-        This is where async shines - fetch all at once!
-        """
-        # Create tasks for all stories
-        tasks = [self._fetch_story(story_id) for story_id in story_ids]
-
-        # Run all tasks concurrently
         stories = await asyncio.gather(*tasks)
 
-        # Filter out None (failed fetches)
-        return [s for s in stories if s is not None]
+        return [story for story in stories if story is not None]
 
-    async def _fetch_story(self, story_id: int) -> Article:
-        """Fetch single story by ID."""
+    async def _fetch_story(
+        self,
+        session: aiohttp.ClientSession,
+        story_id: int,
+    ) -> Article | None:
+        """Fetch one raw HN item and delegate its transformation."""
         url = f"{self.BASE_URL}/item/{story_id}.json"
 
         try:
             async with self.rate_limiter:
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(url) as response:
-                        data = await response.json()
+                async with session.get(url) as response:
+                    response.raise_for_status()
+                    data = await response.json()
 
-                    # Skip if no URL (Ask HN, etc.)
-                    if not data.get("url"):
-                        return None
+            return self.transformer.transform_hackernews_item(data)
 
-                    # Convert to Article
-                    return Article(
-                        title=data.get("title", "No Title"),
-                        url=data["url"],
-                        published_at=datetime.fromtimestamp(data.get("time", 0)),
-                        source="hackernews",
-                        summary=data.get("text", "")[:200],  # First 200 chars
-                        score=data.get("score", 0),
-                    )
-        except Exception as e:
-            print(f"⚠️  Failed to fetch story {story_id}: {e}")
+        except aiohttp.ClientError as error:
+            print(f"⚠️ Could not fetch story {story_id}: {error}")
             return None
 
 
-# Test it
-async def test_fetch():
-    """Quick test of fetcher."""
+async def main() -> None:
+    """Run a quick local Hacker News fetch demonstration."""
     fetcher = HackerNewsFetcher()
     articles = await fetcher.fetch(limit=5)
 
     print("\n📊 Results:")
     for article in articles:
-        print(f"  - {article.title[:50]}...")
-
-    return articles
+        print(f"  - {article.title[:70]}")
 
 
 if __name__ == "__main__":
-    asyncio.run(test_fetch())
+    asyncio.run(main())
