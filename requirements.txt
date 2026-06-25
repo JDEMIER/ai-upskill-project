@@ -22,3 +22,6 @@ pytest-cov==6.0.0
 
 # Linting + formatting (replaces black + isort + pylint with one tool)
 ruff==0.8.4
+
+
+beautifulsoup4==4.15.0

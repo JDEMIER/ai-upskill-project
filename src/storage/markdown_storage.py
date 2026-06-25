@@ -4,9 +4,10 @@ from datetime import datetime
 from pathlib import Path
 
 from src.models.article import Article
+from src.storage.base_storage import ArticleStorage
 
 
-class MarkdownStorage:
+class MarkdownStorage(ArticleStorage):
     """
     Save Article collections as Markdown files.
 

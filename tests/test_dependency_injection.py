@@ -2,31 +2,31 @@
 
 from src.fetchers.hackernews_fetcher import HackerNewsFetcher
 from src.fetchers.rss_fetcher import RSSFetcher
+from src.storage.markdown_storage import MarkdownStorage
 from src.transformers.article_transformer import ArticleTransformer
-from src.utils.rate_limiter import RateLimiter
 
 
 def test_hackernews_fetcher_accepts_injected_dependencies() -> None:
     """HackerNewsFetcher should keep provided dependencies."""
     transformer = ArticleTransformer()
-    rate_limiter = RateLimiter(max_concurrent=3)
+    storage = MarkdownStorage("data/test")
 
-    fetcher = HackerNewsFetcher(
-        transformer=transformer,
-        rate_limiter=rate_limiter,
-    )
+    fetcher = HackerNewsFetcher(transformer, storage)
 
     assert fetcher.transformer is transformer
-    assert fetcher.rate_limiter is rate_limiter
+    assert fetcher.storage is storage
 
 
-def test_rss_fetcher_accepts_injected_transformer() -> None:
-    """RSSFetcher should keep the transformer provided to it."""
+def test_rss_fetcher_accepts_injected_dependencies() -> None:
+    """RSSFetcher should keep provided dependencies."""
     transformer = ArticleTransformer()
+    storage = MarkdownStorage("data/test")
 
     fetcher = RSSFetcher(
         "https://hnrss.org/frontpage",
-        transformer=transformer,
+        transformer,
+        storage,
     )
 
     assert fetcher.transformer is transformer
+    assert fetcher.storage is storage

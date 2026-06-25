@@ -1,92 +1,79 @@
-"""Fetch top stories from Hacker News."""
+"""Fetch top stories from HackerNews."""
 
 import asyncio
 
 import aiohttp
 
+from src.fetchers.base_fetcher import BaseFetcher
 from src.models.article import Article
-from src.transformers.article_transformer import ArticleTransformer
-from src.utils.rate_limiter import RateLimiter
+from src.strategies.rate_limit_strategy import (
+    RateLimitStrategy,
+    SemaphoreStrategy,
+)
 
 
-class HackerNewsFetcher:
-    """Fetch raw Hacker News data and delegate article transformation."""
+class HackerNewsFetcher(BaseFetcher):
+    """
+    Fetch top stories from HackerNews.
+
+    Inherits from BaseFetcher.
+    Uses an injectable rate-limiting strategy.
+    """
 
     BASE_URL = "https://hacker-news.firebaseio.com/v0"
 
     def __init__(
         self,
-        transformer: ArticleTransformer | None = None,
-        rate_limiter: RateLimiter | None = None,
-    ) -> None:
-        """Initialize dependencies for fetching and transformation."""
-        self.transformer = transformer or ArticleTransformer()
-        self.rate_limiter = rate_limiter or RateLimiter(max_concurrent=10)
-
-    async def fetch(self, limit: int = 30) -> list[Article]:
-        """Fetch the top Hacker News stories."""
-        print(f"📰 Fetching {limit} stories from HackerNews...")
-
-        async with aiohttp.ClientSession() as session:
-            story_ids = await self._fetch_top_story_ids(session)
-            articles = await self._fetch_stories(session, story_ids[:limit])
-
-        print(f"✅ Fetched {len(articles)} HackerNews stories")
-        return articles
-
-    async def _fetch_top_story_ids(
-        self,
-        session: aiohttp.ClientSession,
-    ) -> list[int]:
-        """Fetch IDs for the current top Hacker News stories."""
-        url = f"{self.BASE_URL}/topstories.json"
-
-        async with session.get(url) as response:
-            response.raise_for_status()
-            return await response.json()
-
-    async def _fetch_stories(
-        self,
-        session: aiohttp.ClientSession,
-        story_ids: list[int],
-    ) -> list[Article]:
-        """Fetch several stories concurrently."""
-        tasks = [self._fetch_story(session, story_id) for story_id in story_ids]
-
-        stories = await asyncio.gather(*tasks)
-
-        return [story for story in stories if story is not None]
+        transformer,
+        storage,
+        rate_limiter: RateLimitStrategy | None = None,
+    ):
+        super().__init__(transformer, storage)
+        self.rate_limiter = rate_limiter or SemaphoreStrategy(10)
 
     async def _fetch_story(
         self,
         session: aiohttp.ClientSession,
         story_id: int,
-    ) -> Article | None:
-        """Fetch one raw HN item and delegate its transformation."""
-        url = f"{self.BASE_URL}/item/{story_id}.json"
+    ) -> dict | None:
+        """Fetch one HackerNews story safely."""
+        item_url = f"{self.BASE_URL}/item/{story_id}.json"
 
         try:
-            async with self.rate_limiter:
-                async with session.get(url) as response:
-                    response.raise_for_status()
-                    data = await response.json()
-
-            return self.transformer.transform_hackernews_item(data)
-
-        except aiohttp.ClientError as error:
-            print(f"⚠️ Could not fetch story {story_id}: {error}")
+            async with session.get(item_url) as response:
+                response.raise_for_status()
+                item = await response.json()
+                return item if item else None
+        except aiohttp.ClientError:
             return None
 
+    async def fetch_articles(self) -> list[Article]:
+        """Fetch top stories from HackerNews concurrently."""
+        await self.rate_limiter.acquire()
 
-async def main() -> None:
-    """Run a quick local Hacker News fetch demonstration."""
-    fetcher = HackerNewsFetcher()
-    articles = await fetcher.fetch(limit=5)
+        try:
+            url = f"{self.BASE_URL}/topstories.json"
 
-    print("\n📊 Results:")
-    for article in articles:
-        print(f"  - {article.title[:70]}")
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url) as response:
+                    response.raise_for_status()
+                    story_ids = await response.json()
 
+                tasks = [
+                    self._fetch_story(session, story_id) for story_id in story_ids[:30]
+                ]
 
-if __name__ == "__main__":
-    asyncio.run(main())
+                results = await asyncio.gather(*tasks)
+
+            stories = [item for item in results if item is not None]
+            return self.transformer.transform_hackernews(stories)
+
+        except aiohttp.ClientError:
+            return []
+
+        finally:
+            self.rate_limiter.release()
+
+    def get_source_name(self) -> str:
+        """Return source name."""
+        return "hackernews"

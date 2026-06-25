@@ -15,6 +15,18 @@ class ArticleTransformer:
     Single responsibility: transformation and normalization of source data.
     """
 
+    def transform_hackernews(self, raw_data: list[dict]) -> list[Article]:
+        """Transform a list of Hacker News items into Articles."""
+        articles = []
+
+        for item in raw_data:
+            article = self.transform_hackernews_item(item)
+
+            if article is not None:
+                articles.append(article)
+
+        return articles
+
     def transform_hackernews_item(
         self,
         item: dict[str, Any],
@@ -33,6 +45,18 @@ class ArticleTransformer:
             summary=(item.get("text") or "")[:200],
             score=item.get("score", 0),
         )
+
+    def transform_rss(self, entries) -> list[Article]:
+        """Transform RSS entries into Articles."""
+        articles = []
+
+        for entry in entries:
+            article = self.transform_rss_entry(entry)
+
+            if article is not None:
+                articles.append(article)
+
+        return articles
 
     def transform_rss_entry(self, entry: Any) -> Article | None:
         """Convert one RSS entry into an Article."""
