@@ -218,3 +218,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local environment and secrets
+.venv/
+venv/
+.env
+.env.local
+
+# Python generated files
+__pycache__/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated pipeline output
+data/articles/
+
+# Local learning scripts
+practice_async.py
+test_workflow.py
