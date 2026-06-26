@@ -231,9 +231,15 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Generated pipeline output
+# Generated local data
 data/articles/
+data/*.db
 
 # Local learning scripts
 practice_async.py
 test_workflow.py
+
+
+# Generated AI pipeline output
+data/context/
+data/output/
