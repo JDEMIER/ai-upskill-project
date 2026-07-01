@@ -1,175 +1,194 @@
 #!/usr/bin/env python3
-"""
-Verify the local dev environment is ready for Milestone 1.
-
-Run from the repo root:
-
-    python scripts/verify_setup.py
-
-Checks Python version, dependencies, .env, and that LiteLLM can reach the
-configured model. Prints a green ✅ for each step or a red ✗ with the fix.
-"""
+"""Verify the local development environment for this project."""
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import os
 import sys
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 REQUIRED_PYTHON = (3, 11)
+GEMINI_MODEL = "gemini-3.5-flash"
 REQUIRED_PACKAGES = [
     "aiohttp",
     "feedparser",
-    "litellm",
     "mcp",
-    "dotenv",  # python-dotenv exposes itself as `dotenv`
+    "dotenv",
+    "google.genai",
+    "aiosqlite",
     "pytest",
+    "ruff",
 ]
-PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY")
 
 
-def fail(msg: str, fix: str = "") -> None:
-    print(f"✗ {msg}")
+def fail(message: str, fix: str = "") -> None:
+    """Print an actionable error and stop verification."""
+    print(f"✗ {message}")
     if fix:
         print(f"  → {fix}")
     sys.exit(1)
 
 
 def check_python_version() -> None:
+    """Confirm Python 3.11 or newer."""
     if sys.version_info < REQUIRED_PYTHON:
         fail(
             f"Python version: {sys.version.split()[0]} (need ≥ 3.11)",
-            "Install Python 3.11+ from python.org, then recreate venv.",
+            "Install Python 3.11+ and recreate the virtual environment.",
         )
     print(f"✅ Python version: {sys.version.split()[0]}")
 
 
 def check_venv() -> None:
-    # sys.prefix differs from sys.base_prefix when inside a venv.
-    in_venv = sys.prefix != sys.base_prefix
-    if not in_venv:
+    """Confirm that a virtual environment is active."""
+    if sys.prefix == sys.base_prefix:
         fail(
             "Virtual environment: not active",
-            "Run `source venv/bin/activate` (macOS/Linux) "
-            "or `venv\\Scripts\\activate` (Windows).",
+            "Activate .venv before running this script.",
         )
     print("✅ Virtual environment: Active")
 
 
 def check_dependencies() -> None:
+    """Confirm required packages can be imported."""
     missing = []
-    for pkg in REQUIRED_PACKAGES:
+
+    for package in REQUIRED_PACKAGES:
         try:
-            importlib.import_module(pkg)
+            importlib.import_module(package)
         except ImportError:
-            missing.append(pkg)
+            missing.append(package)
+
     if missing:
         fail(
             f"Dependencies: missing {', '.join(missing)}",
             "Run `pip install -r requirements.txt`.",
         )
+
     print("✅ Dependencies: All installed")
 
 
-def check_env() -> tuple[str, str]:
+def check_env() -> str:
+    """Confirm a Gemini API key is available without displaying it."""
     from dotenv import load_dotenv
 
     env_path = Path(".env")
+
     if not env_path.exists():
         fail(
             ".env file: not found",
-            "Run `cp .env.example .env` and paste your provider key.",
+            "Create .env in the repository root and add GEMINI_API_KEY.",
         )
+
     load_dotenv(env_path)
+    api_key = os.getenv("GEMINI_API_KEY")
 
-    model = os.getenv("LITELLM_MODEL")
-    if not model:
+    if not api_key:
         fail(
-            "LITELLM_MODEL: not set in .env",
-            "Add `LITELLM_MODEL=claude-haiku-4-5-20251001` "
-            "(or any LiteLLM-supported model string) to .env.",
+            "GEMINI_API_KEY: not set",
+            "Add `GEMINI_API_KEY=your_key_here` to .env.",
         )
 
-    provider_key = next(
-        (k for k in PROVIDER_KEYS if os.getenv(k)),
-        None,
-    )
-    if not provider_key:
-        fail(
-            "API keys: no provider key set",
-            f"Uncomment and fill one of {', '.join(PROVIDER_KEYS)} in .env.",
-        )
-    print("✅ API keys: Configured")
-    return model, provider_key
+    print("✅ API key: Configured")
+    return api_key
 
 
 def check_project_structure() -> None:
-    required = ["src", "tests", "docs", "data", "requirements.txt", ".env.example"]
-    missing = [p for p in required if not Path(p).exists()]
+    """Confirm expected project files and directories exist."""
+    required_paths = [
+        "src",
+        "tests",
+        "docs",
+        "data",
+        "requirements.txt",
+        ".env.example",
+    ]
+    missing = [path for path in required_paths if not Path(path).exists()]
+
     if missing:
         fail(
             f"Project structure: missing {', '.join(missing)}",
-            "Did you clone the repo and `cd AIUpskillProject`?",
+            "Run this script from the repository root.",
         )
+
     print("✅ Project structure: Valid")
 
 
 def check_imports() -> None:
+    """Confirm the project package is importable."""
     try:
         import src  # noqa: F401
     except Exception as exc:
         fail(
-            f"Import paths: cannot import `src` ({exc})",
-            "Make sure you ran `pip install -r requirements.txt` and that "
-            "the venv is active.",
+            f"Import paths: cannot import src ({exc})",
+            "Confirm the virtual environment is active and dependencies exist.",
         )
+
     print("✅ Import paths: Working")
 
 
-def check_litellm_completion(model: str) -> None:
-    """Confirm we can actually reach the configured model."""
+def check_gemini_connection(api_key: str) -> None:
+    """Make one live Gemini request when explicitly requested."""
     try:
-        from litellm import completion
+        from google import genai
 
-        resp = completion(
-            model=model,
-            messages=[{"role": "user", "content": "Reply with just: OK"}],
-            max_tokens=10,
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents="Reply with exactly: Gemini connection successful.",
         )
-        # LiteLLM normalizes to OpenAI-style responses
-        text = resp["choices"][0]["message"]["content"].strip()
+        text = (response.text or "").strip()
+
         if not text:
             fail(
-                f"LiteLLM call to {model}: empty response",
-                "Check provider status; try a different LITELLM_MODEL.",
+                "Gemini connection: empty response",
+                "Check provider status, quota, and API-key permissions.",
             )
     except Exception as exc:
         fail(
-            f"LiteLLM call to {model}: {exc}",
-            "Verify the model string matches your provider key, and that the "
-            "key has access. See https://docs.litellm.ai/docs/providers",
+            f"Gemini connection: {exc}",
+            "Check Gemini quota, provider availability, and GEMINI_API_KEY.",
         )
-    print(f"✅ LiteLLM ({model}): Working")
+
+    print(f"✅ Gemini ({GEMINI_MODEL}): Working")
 
 
 def main() -> None:
+    """Run local checks and optionally verify a live Gemini request."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--check-gemini",
+        action="store_true",
+        help="Make one live request to Gemini.",
+    )
+    args = parser.parse_args()
+
     print("🔍 Verifying AI Upskill Project setup...\n")
+
     check_python_version()
     check_venv()
     check_dependencies()
-    model, _ = check_env()
+    api_key = check_env()
     check_project_structure()
     check_imports()
-    check_litellm_completion(model)
-    print(
-        "\n🎉 Setup complete! Ready to start Milestone 1.\n\n"
-        "Next steps:\n"
-        "1. Read docs/architecture/overview.md\n"
-        "2. Start Milestone 1 tomorrow\n"
-        "3. Join Slack: #ai-upskill-cohort-[X]\n"
-    )
+
+    if args.check_gemini:
+        check_gemini_connection(api_key)
+    else:
+        print(
+            "ℹ️ Gemini API call skipped. Run "
+            "`python scripts/verify_setup.py --check-gemini` "
+            "when quota is available."
+        )
+
+    print("\n🎉 Setup verification complete!")
 
 
 if __name__ == "__main__":

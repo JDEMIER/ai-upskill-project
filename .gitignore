@@ -243,3 +243,6 @@ test_workflow.py
 # Generated AI pipeline output
 data/context/
 data/output/
+
+# Generated evaluation runs
+data/evaluation/evaluation_report.md
